@@ -15,6 +15,7 @@ import type {
 } from './types.js';
 import * as conversation from './conversation.js';
 import { deliver } from './delivery.js';
+import { coverStyle, finalizeCover, publicationQuery, publicationState } from './cover-approval.js';
 import {
   forwardPermissionRequest,
   handlePermissionCallback,
@@ -334,7 +335,31 @@ async function handleMessage(ctx: AppContext, msg: InboundMessage): Promise<void
   };
 
   try {
-    const promptText = wrapPromptWithMemory(text || (hasAttachments ? 'Describe this image.' : ''));
+    const { coverProjectRoot, coverDataRoot } = ctx.config;
+    const reviewChat = coverProjectRoot && coverDataRoot && !hasAttachments && binding.active && ctx.config.agent === 'codex' && binding.mode === 'code'
+      && (binding.autoApprove ?? ctx.config.autoApprove) && msg.chatId === ctx.config.coverReviewChat;
+    const style = reviewChat ? coverStyle(rawText) : undefined;
+    const current = reviewChat && (style || /发布|工作流|定稿|封面|壁纸|发了吗|抖音|视频号/.test(rawText))
+      ? publicationState(msg.chatId, msg.timestamp, coverDataRoot!) : undefined;
+    if (current && (style === current.style || (current.queued && publicationQuery(rawText)))) {
+      const sent = await ctx.feishu.onStreamEnd(msg.chatId, 'completed', current.text, null).catch(() => false);
+      if (!sent) await deliver(ctx, msg.chatId, current.text, { replyToMessageId: msg.messageId });
+      return;
+    }
+    if (style) {
+      onPartialText('正在核对 ' + style + ' 版审核单和已有成片，确认后合成并回传。');
+      const result = await finalizeCover(msg.chatId, style, msg.timestamp, taskAbort.signal, coverProjectRoot!, coverDataRoot!);
+      if (taskAbort.signal.aborted) return;
+      const sent = await ctx.feishu.onStreamEnd(msg.chatId, result.ok ? 'completed' : 'error', result.text, null)
+        .catch(() => false);
+      if (!sent) await deliver(ctx, msg.chatId, result.text, { replyToMessageId: msg.messageId });
+      return;
+    }
+
+    const context = current
+      ? '[本期实时回执，优先于历史对话]\n' + current.text + '\n沿用该期定稿，不再索要封面，不重发已提交稿件。\n'
+      : '';
+    const promptText = wrapPromptWithMemory(context + (text || (hasAttachments ? 'Describe this image.' : '')));
 
     const result = await conversation.processMessage(
       ctx,

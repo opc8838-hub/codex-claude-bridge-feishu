@@ -21,6 +21,9 @@ export interface Config {
   feishuAllowedUsers?: string[];
   feishuRequireMention: boolean;
   autoApprove: boolean;
+  coverReviewChat?: string;
+  coverProjectRoot?: string;
+  coverDataRoot?: string;
 }
 
 /**
@@ -91,6 +94,9 @@ export function loadConfig(): Config {
       ? get('CTI_FEISHU_REQUIRE_MENTION') !== 'false'
       : true,
     autoApprove: get('CTI_AUTO_APPROVE') === 'true',
+    coverReviewChat: get('CTI_TOE_REVIEW_CHAT'),
+    coverProjectRoot: get('CTI_TOE_PROJECT_ROOT'),
+    coverDataRoot: get('CTI_TOE_DATA_ROOT'),
     cotMode: (get('CTI_COT_MODE') as 'off' | 'brief' | 'detailed') || 'off',
   };
 }
